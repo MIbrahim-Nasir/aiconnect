@@ -407,6 +407,9 @@ test('a string code and a budget are read before a length, and a provider\'s oth
       [400, { code: 400, metadata: { provider_code: 'invalid_api_key' } }, 'provider_refused'],
       [400, { code: 400, message: 'Bad request', metadata: { error_type: 'invalid_request' } }, 'provider_refused'],
       [400, { code: 400, message: 'Bad request', metadata: null }, 'provider_refused'],
+      [400, { code: 400, message: 'max_tokens is above the maximum context length of this model' }, 'provider_refused'],
+      [400, { code: 400, message: 'max_tokens is too long for the context' }, 'provider_refused'],
+      [402, { code: 402, message: 'No credits left (maximum context length is 16384 tokens)' }, 'account_no_credit'],
     ];
     for (const [status, error, code] of answers) {
       const { fetch } = played([Response.json({ error }, { status })]);
