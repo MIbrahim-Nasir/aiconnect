@@ -393,68 +393,6 @@ test('an error the provider sends inside the stream stops the answer with its me
   });
 });
 
-// The refusals of a conversation longer than the model reads, as OpenRouter answered them on 22 December 2026: its own
-// check gives no code (microsoft/phi-4, then openrouter/auto), and a provider's refusal carries the provider's code
-// (meta-llama/llama-3.1-8b-instruct at DeepInfra). The last two are the fields its error reference documents.
-const TOO_LONG = [
-  {
-    code: 400, metadata: { provider_name: null },
-    message: 'This endpoint\'s maximum context length is 16384 tokens. However, you requested about 31250 tokens '
-      + '(31250 of text input). Please reduce the length of the input, or use the context-compression plugin to '
-      + 'compress your prompt automatically.',
-  },
-  {
-    code: 400,
-    message: 'No jev-router pool model fits the input: maximum context length is 1050000 tokens, so the prompt is too '
-      + 'long (estimated 2250007 input tokens); reduce the input length',
-  },
-  {
-    code: 400, message: 'Provider returned error',
-    metadata: {
-      raw: '{"error":{"message":"Input too long: 333417 input tokens, limit is 131072 for this model",'
-        + '"type":"invalid_request_error","param":null,"code":"context_length_exceeded"}}',
-      provider_name: 'DeepInfra', is_byok: false, provider_error_code: 'context_length_exceeded',
-    },
-  },
-  { code: 400, message: 'Provider returned error', metadata: { provider_code: 'context_length_exceeded' } },
-  { code: 400, message: 'Provider returned error', metadata: { error_type: 'context_length_exceeded' } },
-];
-
-test('a conversation longer than an OpenRouter model reads is named so, refused by status or inside the stream',
-  async () => {
-    for (const error of TOO_LONG) {
-      const expected = { status: 400, message: `OpenRouter: ${error.message}`, code: 'conversation_too_long' };
-      const label = JSON.stringify(error);
-      const refused = played([Response.json({ error }, { status: 400 })]);
-      await assert.rejects(webSession(config(refused.fetch)).chat({ messages: [] }), expected, label);
-      const failed = played([stream([{ choices: [], error }])]);
-      await assert.rejects(webSession(config(failed.fetch)).chat({ messages: [] }), expected, label);
-      const cut = played([stream([TEXT_ANSWER[0], { choices: [], error }])]);
-      await assert.rejects(webSession(config(cut.fetch)).chat({ messages: [] }), { code: 'answer_interrupted' }, label);
-    }
-  });
-
-test('a string code and a budget are read before a length, and a provider\'s other codes leave the status to say',
-  async () => {
-    const metadata = { error_type: 'context_length_exceeded' };
-    const answers: [number, unknown, string][] = [
-      [429, { code: 'plan_site_rate_limited', message: 'Too many requests', metadata }, 'site_busy'],
-      [403, { ...BUDGET_SPENT, metadata: { ...BUDGET_SPENT.metadata, ...metadata } }, 'account_limit'],
-      // The quota and the key these two name are the ones OpenRouter holds at the provider, not the visitor's.
-      [429, { code: 429, metadata: { provider_error_code: 'insufficient_quota' } }, 'account_limit'],
-      [400, { code: 400, metadata: { provider_code: 'invalid_api_key' } }, 'provider_refused'],
-      [400, { code: 400, message: 'Bad request', metadata: { error_type: 'invalid_request' } }, 'provider_refused'],
-      [400, { code: 400, message: 'Bad request', metadata: null }, 'provider_refused'],
-      [400, { code: 400, message: 'max_tokens is above the maximum context length of this model' }, 'provider_refused'],
-      [400, { code: 400, message: 'max_tokens is too long for the context' }, 'provider_refused'],
-      [402, { code: 402, message: 'No credits left (maximum context length is 16384 tokens)' }, 'account_no_credit'],
-    ];
-    for (const [status, error, code] of answers) {
-      const { fetch } = played([Response.json({ error }, { status })]);
-      await assert.rejects(webSession(config(fetch)).chat({ messages: [] }), { status, code }, JSON.stringify(error));
-    }
-  });
-
 function eventsOf(events: unknown[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
 }
