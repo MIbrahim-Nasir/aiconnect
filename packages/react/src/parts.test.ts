@@ -16,7 +16,7 @@ import { INTERRUPTED_RESULT } from './interruptedCalls.ts';
 import { builtInModuleMessages } from './moduleMessages.ts';
 import type { PartsProviderProps } from './parts.ts';
 import type { Locale } from './pickerMessages.ts';
-import type { ChatTurn } from './useAiChat.ts';
+import type { ChatTurn, ToolActivity } from './useAiChat.ts';
 
 const loaded: string[] = [];
 
@@ -124,6 +124,20 @@ test('a list takes the direction of the text above it, so its numbers stay in on
   assert.match(draw('- 42\n- שקט'), /<ul dir="rtl">/);
 });
 
+test('a phone number and a price written with spaces keep their order in an Arabic answer', () => {
+  const draw = (text: string) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    locale: 'ar',
+    children: createElement(parts.AnswerText, { text, streaming: false, linkAllowed: NO_LINKS }),
+  }));
+  const isolated = (text: string) => [...draw(text).matchAll(/<bdi>(.*?)<\/bdi>/g)].map((match) => match[1]);
+  assert.deepEqual(isolated('اتصل بنا على 0555 12 34 56، السعر 12 900 دج.'), ['0555 12 34 56', '12 900']);
+  assert.match(draw('السعر 12 900 دج.'), /<p>السعر <bdi>12 900<\/bdi> دج\.<\/p>/);
+  assert.match(draw('الهاتف: **اتصل على +213555123456**'), /<strong>اتصل على <bdi>\+213555123456<\/bdi><\/strong>/);
+  assert.deepEqual(isolated('| الاسم | الهاتف |\n|---|---|\n| سعاد | 0555 12 34 56 |'), ['0555 12 34 56']);
+  assert.deepEqual(isolated('**WhatsApp** : *0555 12 34 56*، **الهاتف** : *0666 12 34 56*'), ['0666 12 34 56']);
+  assert.match(draw('يصل الطلب خلال 5 أيام.'), /<p>يصل الطلب خلال 5 أيام\.<\/p>/);
+});
+
 test('a tool still working when the visitor stopped the answer shows as stopped, not running', () => {
   const call = { id: 'c1', name: 'search', arguments: { query: 'calm reads' } };
   const turn: ChatTurn = { question: 'Which book next?', answer: '', tools: [{ call, result: null }] };
@@ -145,6 +159,26 @@ test('a tool still working when the visitor stopped the answer shows as stopped,
   assert.ok(hostList.includes('data-status="running"'), hostList);
 });
 
+test('a long tool argument is cut by characters, so an emoji at the cut stays whole', () => {
+  const draw = (query: string) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    locale: 'en', children: createElement(parts.ToolActivityList, {
+      tools: [{ call: { id: 'c1', name: 'search', arguments: { query } }, result: null }],
+    }),
+  }));
+  // `query ` and 52 letters put the emoji across the cut in UTF-16 units.
+  const cut = draw(`${'a'.repeat(52)}🎉🎉🎉 gifts`);
+  const args = /<span class="aic-tool-args">([^<]*)<\/span>/.exec(cut)?.[1] ?? '';
+  assert.equal(args, `query ${'a'.repeat(52)}🎉…`, cut);
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(args), args);
+  // `query ` and 54 emoji make 60 characters, which fit, and one emoji more is cut to 59 and the ellipsis.
+  assert.ok(draw('🎉'.repeat(54)).includes(`>query ${'🎉'.repeat(54)}</span>`));
+  for (const count of [55, 60, 5000]) {
+    assert.ok(draw('🎉'.repeat(count)).includes(`>query ${'🎉'.repeat(53)}…</span>`), `${count} emoji`);
+  }
+  const short = draw('calm reads 📚');
+  assert.ok(short.includes('<span class="aic-tool-args">query calm reads 📚</span>'), short);
+});
+
 test('a call whose outcome is unknown shows as stopped, and only a call that failed says so', () => {
   const call = { id: 'o1', name: 'place_order', arguments: { title: 'Piranesi' } };
   const draw = (result: string) => renderToStaticMarkup(createElement(parts.PartsProvider, {
@@ -156,6 +190,26 @@ test('a call whose outcome is unknown shows as stopped, and only a call that fai
   assert.ok(!unknown.includes(toolFailed), unknown);
   const failed = draw('Tool error: Give a title');
   assert.ok(failed.includes('data-status="failed"') && failed.includes(toolFailed), failed);
+});
+
+test('an approved action whose outcome is unknown says so in sight, in each language', () => {
+  const call = { id: 'o1', name: 'place_order', arguments: { title: 'Piranesi' } };
+  const approval = { status: 'approved' } as const;
+  for (const [locale, { toolStopped, approvalApproved }] of Object.entries(builtInModuleMessages)) {
+    const draw = (activity: Partial<ToolActivity>, live = false) => renderToStaticMarkup(
+      createElement(parts.PartsProvider, {
+        locale: locale as Locale,
+        children: createElement(parts.ToolActivityList, { tools: [{ call, result: null, ...activity }], live }),
+      }),
+    );
+    const inSight = `<span class="aic-tool-approved">${toolStopped}</span>`;
+    const lost = draw({ approval, result: INTERRUPTED_RESULT });
+    assert.ok(lost.includes(inSight) && !lost.includes(approvalApproved), locale);
+    assert.ok(draw({ approval }).includes(inSight), locale);
+    assert.ok(!draw({ approval }, true).includes(toolStopped), locale);
+    assert.ok(!draw({ approval, result: 'Order 1042 placed' }).includes(toolStopped), locale);
+    assert.ok(!draw({ result: INTERRUPTED_RESULT }).includes(inSight), locale);
+  }
 });
 
 test('a divider in the answer is drawn as a line, with the caret after it while the answer streams', () => {
